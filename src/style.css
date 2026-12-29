@@ -1554,3 +1554,45 @@ dialog::backdrop {
     transform: scale(0.965);
   }
 }
+
+/* Keep playback reachable while the hero text passes through the header. */
+@media (max-width: 760px) {
+  header[data-compact] {
+    visibility: hidden;
+  }
+  header[data-compact] .motor {
+    position: absolute;
+    top: 10px;
+    right: 0;
+    visibility: visible;
+    width: 44px;
+    background: transparent;
+  }
+  header[data-compact] .motion-status {
+    display: none;
+  }
+  header[data-compact] .motor:focus-visible {
+    outline-offset: -3px;
+  }
+}
+@media (max-width: 360px) {
+  header[data-compact] .motor {
+    padding-left: 14px;
+  }
+}
+
+/* Poster mode starts still. Play opts into a small, compositor-only tilt. */
+@keyframes poster-motion {
+  from {
+    transform: translateY(1%) rotate(-1deg);
+  }
+  to {
+    transform: translateY(-1%) rotate(1deg);
+  }
+}
+.fallback .still {
+  animation: poster-motion 2.6s ease-in-out infinite alternate;
+}
+.fallback.paused .still {
+  animation-play-state: paused;
+}

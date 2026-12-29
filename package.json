@@ -7,7 +7,7 @@
     "dev": "vite --port 5184",
     "build": "vite build",
     "preview": "vite preview --port 4184 --strictPort",
-    "test": "node checks/verify.mjs && node checks/theme.mjs && node checks/hero.mjs && node checks/scene.mjs",
+    "test": "node checks/verify.mjs && node checks/mobile-control.mjs && node checks/theme.mjs && node checks/hero.mjs && node checks/scene.mjs",
     "test:scrub": "node checks/scrub.mjs && node checks/burst.mjs",
     "walkthrough": "node checks/walkthrough.mjs",
     "proof": "node checks/proof.mjs",

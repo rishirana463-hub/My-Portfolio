@@ -76,7 +76,7 @@ class Safety extends Component {
     return this.state.broken ? null : this.props.children
   }
 }
-function Stage({ manual, setPage, setRunning }) {
+function Stage({ manual, setPage, setFallback }) {
   const stage = useRef(),
     second = useRef(),
     [warm, preload] = useState(false),
@@ -85,6 +85,7 @@ function Stage({ manual, setPage, setRunning }) {
     [poster, selectPoster] = useState(0)
   const [small, compact] = useState(mobile.matches)
   function fail() {
+    setFallback(true)
     enable(false)
     setLive(false)
   }
@@ -121,9 +122,6 @@ function Stage({ manual, setPage, setRunning }) {
       cancelAnimationFrame(frame2)
     }
   }, [])
-  useEffect(() => {
-    setRunning(capable)
-  }, [capable, setRunning])
   useLayoutEffect(() => {
     const pages = Array.from(document.querySelectorAll('.chapter'))
     const header = document.querySelector('header')
@@ -143,8 +141,12 @@ function Stage({ manual, setPage, setRunning }) {
         neighbor: other,
       } = layoutAt(layout, y, innerHeight, reduce.matches)
       const opacity = Math.min(1, Math.max(0, 1 - departure / clearance, 1 - (slots[1].top - y) / bottom))
-      header.style.opacity = opacity
-      header.style.visibility = opacity === 0 ? 'hidden' : 'visible'
+      // On phones, keep only the motor beside the departing name. Restore
+      // the full navigation before the project links reach the header.
+      const compactHeader = small && departure > clearance && departure < layout.indexTop - layout.nav
+      header.toggleAttribute('data-compact', compactHeader)
+      header.style.opacity = small ? '1' : opacity
+      header.style.visibility = !small && opacity === 0 ? 'hidden' : ''
       if (active !== index) {
         index = active
         selectPoster(active)
@@ -294,7 +296,7 @@ function ThemeSwitch() {
   )
 }
 
-function Header({ page, manual, toggle, running }) {
+function Header({ page, manual, toggle }) {
   return (
     <header>
       <a href="#home" className="logo" aria-label="Home, Rishi Rana">
@@ -323,20 +325,18 @@ function Header({ page, manual, toggle, running }) {
         <a href={'mailto:' + email}>Contact {linkArrow}</a>
       </nav>
       <div className="tools">
-        {running && (
-          <button
-            className="motor"
-            aria-pressed={manual}
-            title={manual ? 'Resume 3D' : 'Pause 3D'}
-            onClick={toggle}
-            aria-label={
-              manual && reduce.matches ? 'Motion paused. Resume 3D' : manual ? 'Resume 3D' : 'Pause 3D'
-            }
-          >
-            {manual ? <Play size={17} /> : <Pause size={17} />}
-            {manual && reduce.matches && <span className="motion-status">Motion paused</span>}
-          </button>
-        )}
+        <button
+          className="motor"
+          aria-pressed={manual}
+          title={manual ? 'Play motion' : 'Pause motion'}
+          onClick={toggle}
+          aria-label={
+            manual && reduce.matches ? 'Motion paused. Play motion' : manual ? 'Play motion' : 'Pause motion'
+          }
+        >
+          {manual ? <Play size={17} /> : <Pause size={17} />}
+          {manual && reduce.matches && <span className="motion-status">Motion paused</span>}
+        </button>
         <ThemeSwitch />
         <a className="resume" aria-label="Download resume (PDF)" download href="/Rishi-Rana-Resume.pdf">
           Resume <Download size={16} />
@@ -787,18 +787,20 @@ const Chapters = React.memo(function Chapters() {
   )
 })
 
+function motionPreference() {
+  if (reduce.matches) return true
+  try {
+    const saved = localStorage.getItem('rr-paused')
+    if (saved !== null) return saved === 'true'
+  } catch {}
+  return null
+}
 function App() {
   useSectionMotion()
-  const [manual, pause] = useState(() => {
-      if (reduce.matches) return true
-      try {
-        const saved = localStorage.getItem('rr-paused')
-        if (saved !== null) return saved === 'true'
-      } catch {}
-      return reduce.matches
-    }),
+  const [choice, pause] = useState(motionPreference),
     [page, setPage] = useState(0),
-    [running, setRunning] = useState(false)
+    [fallback, setFallback] = useState(false)
+  const manual = choice ?? fallback
   function toggle() {
     try {
       localStorage.setItem('rr-paused', String(!manual))
@@ -806,13 +808,7 @@ function App() {
     pause(!manual)
   }
   useEffect(() => {
-    const preference = () => {
-      let saved = false
-      try {
-        saved = localStorage.getItem('rr-paused') === 'true'
-      } catch {}
-      pause(reduce.matches || saved)
-    }
+    const preference = () => pause(motionPreference())
     reduce.addEventListener('change', preference)
     return () => reduce.removeEventListener('change', preference)
   }, [])
@@ -820,12 +816,12 @@ function App() {
     if (location.hash) window.scrollTo(0, document.getElementById(location.hash.slice(1))?.offsetTop || 0)
   }, [])
   return (
-    <div onClick={jump} className={manual ? 'paused' : ''}>
+    <div onClick={jump} className={[manual && 'paused', fallback && 'fallback'].filter(Boolean).join(' ')}>
       <a href="#quickdrop" className="skip">
         Skip to work
       </a>
-      <Header page={page} running={running} manual={manual} toggle={toggle} />
-      <Stage manual={manual} setPage={setPage} setRunning={setRunning} />
+      <Header page={page} manual={manual} toggle={toggle} />
+      <Stage manual={manual} setPage={setPage} setFallback={setFallback} />
       <Chapters />
       {page > 0 && (
         <aside aria-label="Chapters">

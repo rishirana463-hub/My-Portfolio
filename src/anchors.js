@@ -36,6 +36,7 @@ export function measureAnchors(pages, header, small) {
     buffer: Math.ceil(Math.max(...slots.map((s) => s.width))),
     hold,
     nav,
+    indexTop: intro.querySelector('.index').offsetTop,
     clearance: Math.max(1, parseFloat(style.paddingTop) - nav),
     bottom: parseFloat(style.paddingBottom),
     small,
