@@ -26,14 +26,19 @@ export function measureAnchors(pages, header, small) {
       x,
       center,
       width: Math.max(1, w),
+      height: small
+        ? Math.max(1, Math.min(slot.height - 2 * T.gap, w * (i ? 1 / T.aspect : T.heroHeightRatio)))
+        : undefined,
       copyTop: copy?.offsetTop,
       copyHeight: copy?.offsetHeight,
     }
   })
   const nav = header.offsetHeight
+  const buffer = Math.ceil(Math.max(...slots.map((s) => s.width)))
   return {
     slots,
-    buffer: Math.ceil(Math.max(...slots.map((s) => s.width))),
+    buffer,
+    bufferHeight: small ? Math.ceil(Math.max(...slots.map((s) => s.height))) : Math.round(buffer / T.aspect),
     hold,
     nav,
     indexTop: intro.querySelector('.index').offsetTop,
@@ -43,10 +48,54 @@ export function measureAnchors(pages, header, small) {
   }
 }
 
+// Phone scenes are part of the document. Keep one canvas on even chapters
+// and the other on odd chapters. Only reuse a canvas after it scrolls away.
+function phoneLayout(layout, y, height) {
+  const { slots, hold } = layout
+  const departure = Math.max(0, y - hold)
+  const middle = height / 2
+  const poses = slots.map((s, chapter) => {
+    const center = chapter ? s.top + s.center - y : s.center - departure
+    const progress = chapter
+      ? (y - s.top) / ((slots[chapter + 1]?.top ?? s.top + height) - s.top)
+      : y / (slots[1].top - hold) / T.referenceSpan
+    const distance = Math.abs(center - middle)
+    return {
+      chapter,
+      progress,
+      distance,
+      box: {
+        x: s.x,
+        y: center,
+        width: s.width,
+        height: s.height,
+        documentY: chapter ? s.top + s.center : y >= hold ? hold + s.center : null,
+      },
+    }
+  })
+  const nearest = (a, b) => (a.distance <= b.distance ? a : b)
+  const even = poses.filter((p) => p.chapter % 2 === 0).reduce(nearest)
+  const odd = poses.filter((p) => p.chapter % 2 === 1).reduce(nearest)
+  const current = nearest(even, odd)
+  // Bring the shadow down as the backing clears the reels.
+  if (even.chapter === 0) {
+    const open = clamp((even.progress * T.scrollGain - T.explosionStart) / T.explosionDistance, 0, 1)
+    even.box.shadow = -even.box.height * 0.13 * (1 - open * open * (3 - 2 * open))
+  }
+  return {
+    ...current,
+    active: current.chapter,
+    departure,
+    shift: slots.map(() => 0),
+    neighbor: current === even ? odd : even,
+  }
+}
+
 // A neighbouring chapter can put its links in the same column as the
 // current cassette. Bound each anchor by those links, including parallax.
 export function layoutAt(layout, y, height, quiet) {
-  const { slots, hold, nav, small } = layout
+  if (layout.small) return phoneLayout(layout, y, height)
+  const { slots, hold, nav } = layout
   const departure = Math.max(0, y - hold)
   const shift = slots.map((s) => (quiet ? 0 : clamp((s.top - y) / height, -1, 1) * T.copyShift))
   const copyTop = (i) => slots[i].top - y + slots[i].copyTop + shift[i]
@@ -70,8 +119,8 @@ export function layoutAt(layout, y, height, quiet) {
     const s = slots[i]
     if (!i) return { x: s.x, y: s.center - departure, width: s.width }
     const above = i === 1 ? slots[1].top - y : copyBottom(i - 1)
-    const below = small ? copyTop(i) : i + 1 < slots.length ? copyTop(i + 1) : height
-    const center = small ? s.top - y + s.center : s.copyTop + s.copyHeight / 2
+    const below = i + 1 < slots.length ? copyTop(i + 1) : height
+    const center = s.copyTop + s.copyHeight / 2
     return fit(s.x, center, s.width, above, below)
   }
   const hero = anchor(0)
@@ -82,24 +131,6 @@ export function layoutAt(layout, y, height, quiet) {
   const t = offset(i)
   const from = anchor(i)
   const next = slots[i + 1] && anchor(i + 1)
-  if (small) {
-    // The two phone slots pass on opposite sides of a full-width text
-    // block. Both stay live while visible rather than jumping across it.
-    const incoming = next && t >= T.mobileSwitch
-    const active = incoming ? i + 1 : i
-    return {
-      active,
-      box: incoming ? next : from,
-      progress: offset(active),
-      shift,
-      departure,
-      neighbor: next && {
-        chapter: incoming ? i : i + 1,
-        progress: offset(incoming ? i : i + 1),
-        box: incoming ? from : next,
-      },
-    }
-  }
   const active = next && t >= 0.5 ? i + 1 : i
   let box = from
   if (next && t > 0) {
@@ -117,17 +148,20 @@ export function layoutAt(layout, y, height, quiet) {
   return { active, box, departure, shift, progress: i + t - active }
 }
 
-export function place(el, box, buffer) {
+export function place(el, box, layout) {
   const w = Math.max(1, Math.floor(box.width))
-  const h = Math.max(1, Math.round(w / T.aspect))
-  // Keep the drawing buffer stable during scroll. Resizing it clears the
-  // offscreen surface before the next GPU frame reaches the compositor.
+  const h = Math.max(1, Math.floor(box.height ?? Math.round(w / T.aspect)))
+  const { buffer, bufferHeight } = layout
+  // Keep the drawing buffer stable. Only the containing slot changes chapter.
+  const documentSlot = box.documentY != null
+  el.style.setProperty('--shadow-y', Math.round(box.shadow || 0) + 'px')
+  el.style.position = documentSlot ? 'absolute' : 'fixed'
   el.style.setProperty('--buffer', buffer + 'px')
-  el.style.setProperty('--buffer-height', Math.round(buffer / T.aspect) + 'px')
+  el.style.setProperty('--buffer-height', bufferHeight + 'px')
   el.style.setProperty('--buffer-x', Math.round((w - buffer) / 2) + 'px')
-  el.style.setProperty('--buffer-y', Math.round((h - buffer / T.aspect) / 2) + 'px')
+  el.style.setProperty('--buffer-y', Math.round((h - bufferHeight) / 2) + 'px')
   el.style.width = w + 'px'
   el.style.height = h + 'px'
-  el.style.transform =
-    'translate3d(' + Math.round(box.x - w / 2) + 'px,' + Math.round(box.y - h / 2) + 'px,0)'
+  const y = box.documentY ?? box.y
+  el.style.transform = 'translate3d(' + Math.round(box.x - w / 2) + 'px,' + Math.round(y - h / 2) + 'px,0)'
 }

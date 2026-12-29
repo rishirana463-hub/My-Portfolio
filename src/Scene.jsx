@@ -5,9 +5,10 @@ function gestures(canvas, notify) {
   const state = { drag: false, yaw: 0, pitch: 0, vy: 0, vx: 0, hover: false }
   const host = canvas.closest('.stage,.neighbor')
   const events = new AbortController()
-  let px, py, last
+  let px, py, last, touchAxis
   const listen = (name, fn) => host.addEventListener('pointer' + name, fn, { signal: events.signal })
-  listen('enter', () => {
+  listen('enter', (e) => {
+    if (e.pointerType === 'touch') return
     state.hover = true
     notify({ hover: true })
   })
@@ -21,6 +22,7 @@ function gestures(canvas, notify) {
     state.drag = true
     state.vx = state.vy = 0
     notify({ drag: true, vx: 0, vy: 0 })
+    touchAxis = null
     px = e.clientX
     py = e.clientY
     last = e.timeStamp
@@ -28,7 +30,15 @@ function gestures(canvas, notify) {
   listen('move', (e) => {
     if (!state.drag || !e.isPrimary) return
     const dx = e.clientX - px,
-      dy = e.clientY - py
+      dy = e.pointerType === 'touch' ? 0 : e.clientY - py
+    if (e.pointerType === 'touch') {
+      if (!touchAxis) {
+        const vertical = Math.abs(e.clientY - py)
+        if (Math.max(Math.abs(dx), vertical) < 8) return
+        touchAxis = Math.abs(dx) > vertical ? 'x' : 'y'
+      }
+      if (touchAxis === 'y') return
+    }
     const rate = T.drag / host.getBoundingClientRect().width,
       dt = Math.max(10, e.timeStamp - last) / 1000
 
@@ -133,6 +143,7 @@ export default function Scene({ control, small, ready, fail }) {
         control.cue,
         control.viewportHeight,
         control.slotWidth,
+        control.slotHeight,
         control.hidden,
         control.mobile,
         control.progress,

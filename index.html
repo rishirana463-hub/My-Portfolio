@@ -10,7 +10,8 @@
     <title>Rishi Rana — Full Stack Engineer</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="preload" as="font" href="/inter.woff2" crossorigin />
-    <link rel="preload" as="image" fetchpriority="high" href="/poster-0.webp" />
+    <link rel="preload" as="image" fetchpriority="high" media="(min-width: 761px)" href="/poster-0.webp" />
+    <link rel="preload" as="image" fetchpriority="high" media="(max-width: 760px)" href="/poster-mobile.webp" />
     <script>
       try {
         document.documentElement.dataset.theme = localStorage.getItem('rr-theme') || ''

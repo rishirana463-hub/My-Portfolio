@@ -8,25 +8,29 @@ try {
     await p.goto(url)
     await p.waitForSelector('.stage.live canvas')
     const t = await p.locator('.chapter').evaluateAll((a) => a.map((n) => n.offsetTop))
-    const worker = p.workers()[0]
-    await worker.evaluate(() => {
-      self.count = 0
-      self.addEventListener('message', ({ data }) => {
-        if (data.control) self.input = data.control
-      })
-      self.inspectFrame = ({ body, chapter }) => {
-        self.count++
-        self.sample = {
-          chapter,
-          xyz: body.position.toArray(),
-          degrees: body.rotation
-            .toArray()
-            .slice(0, 3)
-            .map((v) => (v * 180) / Math.PI),
-          front: body.getObjectByName('Shell').position.toArray(),
+    if (w === 390) {
+      await p.evaluate((y) => scrollTo(0, y), t[1] - 470)
+      await p.waitForSelector('.neighbor canvas[data-renderer]')
+    }
+    for (const worker of p.workers())
+      await worker.evaluate(() => {
+        self.count = 0
+        self.addEventListener('message', ({ data }) => {
+          if (data.control) self.input = data.control
+        })
+        self.inspectFrame = ({ body, chapter }) => {
+          self.count++
+          self.sample = {
+            chapter,
+            xyz: body.position.toArray(),
+            degrees: body.rotation
+              .toArray()
+              .slice(0, 3)
+              .map((v) => (v * 180) / Math.PI),
+            front: body.getObjectByName('Shell').position.toArray(),
+          }
         }
-      }
-    })
+      })
     for (const pause of [false, true]) {
       if (pause) {
         await p.evaluate(() => scrollTo(0, 0))
@@ -47,7 +51,9 @@ try {
         ].sort((a, b) => a - b)) {
           await p.evaluate((y) => scrollTo(0, y), t[i] + delta)
           await p.waitForTimeout(delta < 0 ? 590 : 405)
-          const pos = await p.locator('.stage').boundingBox()
+          const active = p.locator('.rig [data-active]')
+          const pos = await active.boundingBox()
+          const worker = p.workers()[w === 390 ? Number(await active.getAttribute('data-chapter')) % 2 : 0]
           const info = await worker.evaluate(() => ({
             progress: self.input?.progress,
             paused: self.input?.paused,

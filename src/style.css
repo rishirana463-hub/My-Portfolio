@@ -181,7 +181,7 @@ nav [aria-current] {
   border-radius: 50%;
   background: #17161240;
   filter: blur(15px);
-  transform: rotate(-4deg);
+  transform: translateY(var(--shadow-y, 0px)) rotate(-4deg);
 }
 [data-theme='dark'] .shadow {
   background: #000a;

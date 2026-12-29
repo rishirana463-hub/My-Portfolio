@@ -44,6 +44,7 @@ function projection() {
   return {
     chapter,
     bounds,
+    scale: camera.projectionMatrix.elements[5] / camera.position.z,
     pixels: [context.drawingBufferWidth, context.drawingBufferHeight],
     aa: context.getContextAttributes().antialias,
     texture: map.image.width,
@@ -51,19 +52,27 @@ function projection() {
     mipmaps: map.generateMipmaps,
   }
 }
-function inspectPage({ bounds }) {
-  const canvas = document.querySelector('.stage.live canvas')
+function inspectPage({ bounds, chapter }) {
+  const host = document.querySelector('.rig [data-active]')
+  const canvas = host.querySelector('canvas')
+  if (+host.dataset.chapter !== chapter) throw Error('wrong scene at active slot')
   if (!canvas) throw Error('lost WebGL')
   const r = canvas.getBoundingClientRect()
   const [x, y, X, Y] = bounds
   const model = [r.x + x * r.width, r.y + y * r.height, r.x + X * r.width, r.y + Y * r.height]
+  // A scrolled phone scene passes behind the opaque fixed navigation.
+  const header = document.querySelector('header')
+  const visibleTop =
+    innerWidth <= 760 && getComputedStyle(header).visibility === 'visible'
+      ? header.getBoundingClientRect().bottom
+      : 0
   const hits = []
   const test = (b, name) => {
     if (
       b.width > 0 &&
       b.height > 0 &&
       model[0] < b.right &&
-      model[1] < b.bottom &&
+      Math.max(model[1], visibleTop) < b.bottom &&
       model[2] > b.left &&
       model[3] > b.top
     )
@@ -79,7 +88,14 @@ function inspectPage({ bounds }) {
   }
   for (const el of document.querySelectorAll('.copy, a, button, .copy img'))
     test(el.getBoundingClientRect(), el.className || el.tagName)
-  return { model, hits, width: r.width, height: r.height, dpr: devicePixelRatio }
+  return {
+    slot: host.getBoundingClientRect().toJSON(),
+    model,
+    hits,
+    width: r.width,
+    height: r.height,
+    dpr: devicePixelRatio,
+  }
 }
 
 async function burst(page, worker) {
@@ -129,6 +145,11 @@ try {
     const worker = page.workers()[0]
     await worker.evaluate(instrument)
     const tops = await page.locator('.chapter').evaluateAll((ns) => ns.map((n) => n.offsetTop))
+    if (width <= 760) {
+      await page.evaluate((y) => scrollTo(0, y), tops[1] - 470)
+      await page.waitForSelector('.neighbor canvas[data-renderer]')
+      await page.workers()[1].evaluate(instrument)
+    }
     for (const paused of [true, false]) {
       if (!paused) {
         await page.evaluate(() => window.scrollTo(0, 0))
@@ -136,16 +157,47 @@ try {
         await page.mouse.move(width / 2, opts.viewport.height / 2)
       }
       const coordinates = []
+      const scales = new Map()
+      function checkZoom(info) {
+        const initial = scales.get(info.chapter) ?? info.scale
+        scales.set(info.chapter, initial)
+        assert(
+          Math.abs(info.scale / initial - 1) < 0.035,
+          'Camera zoom changed during scroll ' + JSON.stringify({ initial, info }),
+        )
+      }
+      if (width <= 760) {
+        for (const y of [0, 200, 400, 550, 740]) {
+          await page.evaluate((y) => scrollTo(0, y), y)
+          await page.waitForTimeout(380)
+          const info = await worker.evaluate(projection)
+          assert.equal(info.chapter, 0)
+          checkZoom(info)
+        }
+      }
       for (let project = 1; project <= 3; project++) {
         for (const fraction of [0, 0.1, 0.2, 0.3, 0.4, 0.49, 0.51, 0.6, 0.75, 0.9]) {
           const y = tops[project] + (tops[project + 1] - tops[project]) * fraction
           await page.evaluate((y) => scrollTo(0, y), y)
           await page.waitForTimeout(315)
-          const info = await worker.evaluate(projection)
+          const active = await page.locator('.rig [data-active]').getAttribute('data-chapter')
+          const renderer = width <= 760 ? page.workers()[Number(active) % 2] : worker
+          const info = await renderer.evaluate(projection)
+          if (width <= 760) checkZoom(info)
           const state = await page.evaluate(inspectPage, info)
           const context = JSON.stringify({ width, paused, project, fraction, info, state })
           const [left, top, right, bottom] = state.model
-          assert(left >= 0 && top >= 0 && right <= width && bottom <= opts.viewport.height, context)
+          // A phone slot scrolls offscreen with the chapter. Check the whole
+          // projection against that slot, including the part beyond the fold.
+          assert(left >= 0 && right <= width, context)
+          if (width <= 760) {
+            const slot = state.slot
+            assert(
+              top >= slot.top && bottom <= slot.bottom && left >= slot.left && right <= slot.right,
+              context,
+            )
+            assert(bottom > 0 && top < opts.viewport.height, context)
+          } else assert(top >= 0 && bottom <= opts.viewport.height, context)
           assert(
             info.bounds.every((v) => v >= 0 && v <= 1),
             context,

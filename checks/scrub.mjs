@@ -8,14 +8,30 @@ async function sample(page, y) {
   await page.evaluate((y) => scrollTo(0, y), y)
   await page.waitForTimeout(420)
   return page.evaluate(() => {
-    const src = document.querySelector('.stage.live canvas')
+    const src = document.querySelector('.rig [data-active] canvas')
     const target = document.createElement('canvas')
     target.width = 128
     target.height = 110
     const ctx = target.getContext('2d')
     ctx.fillStyle = '#f1f0eb'
     ctx.fillRect(0, 0, 128, 110)
-    ctx.drawImage(src, 0, 0, 128, 110)
+    // Sample the visible slot, excluding transparent buffer padding shared
+    // with the taller mobile opening. Never count page translation as motion.
+    const buffer = src.getBoundingClientRect()
+    const slot = innerWidth <= 760 ? src.closest('[data-active]').getBoundingClientRect() : buffer
+    const sx = src.width / buffer.width
+    const sy = src.height / buffer.height
+    ctx.drawImage(
+      src,
+      (slot.left - buffer.left) * sx,
+      (slot.top - buffer.top) * sy,
+      slot.width * sx,
+      slot.height * sy,
+      0,
+      0,
+      128,
+      110,
+    )
     const data = ctx.getImageData(0, 0, 128, 110).data
     const pixels = []
     for (let i = 0; i < data.length; i += 4)
@@ -28,7 +44,6 @@ async function sample(page, y) {
 async function checkContinuousScroll(page) {
   const stats = await page.evaluate(async () => {
     const chapters = [...document.querySelectorAll('.chapter')]
-    const src = document.querySelector('.stage.live canvas')
     const canvas = document.createElement('canvas')
     canvas.width = 96
     canvas.height = 82
@@ -43,6 +58,7 @@ async function checkContinuousScroll(page) {
     for (let i = 0; i < samples; i++) {
       scrollTo(0, start + ((end - start) * i) / (samples - 1))
       await new Promise(requestAnimationFrame)
+      const src = document.querySelector('.rig [data-active] canvas')
       buffers.add(src.width + 'x' + src.height)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(src, 0, 0, canvas.width, canvas.height)

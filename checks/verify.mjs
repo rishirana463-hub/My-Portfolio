@@ -43,7 +43,7 @@ try {
     await page.goto(url)
     await page.waitForSelector('h1')
     await page.waitForTimeout(700)
-    if (mode === 'normal' || mode === 'reduce') await page.waitForSelector('.stage.live canvas')
+    if (mode !== 'no-webgl') await page.waitForSelector('.stage.live canvas')
     else {
       assert.equal(await page.locator('canvas').count(), 0)
       assert(await page.locator('.still').evaluate((e) => e.naturalWidth > 0))
@@ -154,7 +154,7 @@ try {
         await page.keyboard.press('Tab')
         assert(await study.locator('.source-link').evaluate((el) => el === document.activeElement))
         await page.keyboard.press('Escape')
-        await study.waitFor({ state: 'detached' })
+        await page.locator('dialog.study').waitFor({ state: 'detached' })
         assert(await button.evaluate((el) => el === document.activeElement))
         const capture = section.locator('.capture')
         await capture.focus()

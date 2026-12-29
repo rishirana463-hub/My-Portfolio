@@ -81,10 +81,13 @@ function Stage({ manual, setPage, enabled, onFailure }) {
     second = useRef(),
     [warm, preload] = useState(false),
     [live, setLive] = useState(false),
+    [otherLive, setOtherLive] = useState(false),
+    [otherPoster, setOtherPoster] = useState(1),
     [poster, selectPoster] = useState(0)
   const [small, compact] = useState(mobile.matches)
   function fail() {
     setLive(false)
+    setOtherLive(false)
     onFailure()
   }
   useLayoutEffect(() => {
@@ -92,6 +95,7 @@ function Stage({ manual, setPage, enabled, onFailure }) {
     const header = document.querySelector('header')
     const el = stage.current
     let layout,
+      lastPoster = -1,
       index = -1
     function sync() {
       if (!layout) return
@@ -114,40 +118,53 @@ function Stage({ manual, setPage, enabled, onFailure }) {
       header.style.visibility = !small && opacity === 0 ? 'hidden' : ''
       if (active !== index) {
         index = active
-        selectPoster(active)
         setPage(active)
       }
-      place(el, box, layout.buffer)
+      // On mobile the two canvases stay with their chapters until offscreen.
+      // Changing which section is active must not move either canvas.
+      const primary = { chapter: active, progress, box }
+      const swap = small && enabled && active % 2 === 1
+      const first = swap ? other : primary
+      const adjacent = swap ? primary : other
+      function position(host, input, pose) {
+        const { chapter, box, progress } = pose
+        const hidden =
+          small &&
+          (box.y + box.height / 2 < -tuning.phonePreload ||
+            box.y - box.height / 2 > innerHeight + tuning.phonePreload)
+        host.dataset.chapter = chapter
+        host.toggleAttribute('data-active', chapter === active)
+        host.style.visibility = hidden ? 'hidden' : 'visible'
+        place(host, box, layout)
+        Object.assign(input, {
+          chapter,
+          progress,
+          hidden,
+          viewportHeight: innerHeight,
+          slotWidth: box.width,
+          slotHeight: box.height,
+          paused: manual,
+          reduced: reduce.matches,
+          mobile: small,
+        })
+      }
+      if (first.chapter !== lastPoster) {
+        lastPoster = first.chapter
+        selectPoster(lastPoster)
+      }
+      position(el, control, first)
       for (let i = 1; i < pages.length; i++) pages[i].style.setProperty('--shift', shift[i] + 'px')
-      Object.assign(control, {
-        chapter: active,
-        progress,
-        viewportHeight: innerHeight,
-        slotWidth: box.width,
-        paused: manual,
-        reduced: reduce.matches,
-        mobile: small,
-      })
-      if (small && second.current) {
-        if (y > layout.hold) preload(true)
-        const visible = other && other.box.width > 1
-        neighbor.hidden = !visible
-        second.current.style.visibility = visible ? 'visible' : 'hidden'
-        if (visible) {
-          place(second.current, other.box, layout.buffer)
-          Object.assign(neighbor, {
-            ...control,
-            slotWidth: other.box.width,
-            chapter: other.chapter,
-            progress: other.progress,
-          })
-        }
+      if (small && second.current && enabled) {
+        if (adjacent.chapter !== neighbor.chapter) setOtherPoster(adjacent.chapter)
+        position(second.current, neighbor, adjacent)
+        if (!neighbor.hidden || y > layout.hold * 0.55) preload(true)
       }
       publish()
     }
     function measure() {
       if (mobile.matches !== small) {
         setLive(false)
+        setOtherLive(false)
         compact(mobile.matches)
         return
       }
@@ -176,12 +193,19 @@ function Stage({ manual, setPage, enabled, onFailure }) {
       removeEventListener('resize', measure)
       reduce.removeEventListener('change', measure)
     }
-  }, [small, manual, setPage])
+  }, [small, manual, setPage, enabled])
   return (
     <div className="rig">
       <div className={'stage ' + (live ? 'live' : 'poster')} aria-hidden="true" ref={stage}>
         <div className="shadow" />
-        {!live && <img className="still" fetchPriority="high" src={'/poster-' + poster + '.webp'} alt="" />}
+        {!live && (
+          <img
+            className="still"
+            fetchPriority="high"
+            src={small && poster === 0 ? '/poster-mobile.webp' : '/poster-' + poster + '.webp'}
+            alt=""
+          />
+        )}
         {enabled && (
           <Safety fail={fail}>
             <Suspense fallback={null}>
@@ -196,18 +220,19 @@ function Stage({ manual, setPage, enabled, onFailure }) {
           </Safety>
         )}
       </div>
-      {small && (
+      {small && enabled && (
         <div
-          className="neighbor live"
+          className={'neighbor ' + (otherLive ? 'live' : 'poster')}
           style={{ visibility: 'hidden', width: 1, height: 1 }}
           aria-hidden="true"
           ref={second}
         >
           <div className="shadow" />
-          {warm && enabled && (
+          {warm && !otherLive && <img className="still" src={'/poster-' + otherPoster + '.webp'} alt="" />}
+          {warm && (
             <Safety fail={() => {}}>
               <Suspense fallback={null}>
-                <Scene control={neighbor} small fail={() => {}} ready={() => {}} />
+                <Scene control={neighbor} small fail={() => {}} ready={() => setOtherLive(true)} />
               </Suspense>
             </Safety>
           )}
@@ -760,36 +785,20 @@ function motionPreference() {
   } catch {}
   return null
 }
-// Device hints control automatic loading only. A tap on Play always requests
-// the actual scene, even on a metered connection or a nearly empty battery.
+// Start after first paint on all WebGL phones. Keep saved Pause and reduced motion.
 function usePlayback() {
   const [choice, pause] = useState(motionPreference)
   const [mode, setMode] = useState('checking')
   const [notice, setNotice] = useState('')
   useEffect(() => {
     if (mode !== 'checking') return
-    let closed = false,
-      secondFrame
+    let secondFrame
     const firstFrame = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(async () => {
-        if (!window.WebGL2RenderingContext) {
-          setMode('unsupported')
-          return
-        }
-        if (
-          navigator.connection?.saveData ||
-          navigator.deviceMemory <= 2 ||
-          navigator.hardwareConcurrency <= 2
-        ) {
-          setMode('deferred')
-          return
-        }
-        const battery = await navigator.getBattery?.().catch(() => null)
-        if (!closed) setMode(battery && !battery.charging && battery.level <= 0.2 ? 'deferred' : 'active')
+      secondFrame = requestAnimationFrame(() => {
+        setMode(window.WebGL2RenderingContext ? 'active' : 'unsupported')
       })
     })
     return () => {
-      closed = true
       cancelAnimationFrame(firstFrame)
       cancelAnimationFrame(secondFrame)
     }

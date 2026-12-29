@@ -19,7 +19,7 @@ try {
       ...options(width),
       reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference',
     })
-    const deferred = ['battery', 'saveData', 'cores', 'worker'].includes(mode)
+    const limited = ['battery', 'saveData', 'cores', 'worker'].includes(mode)
     const errors = []
     p.on('pageerror', (e) => errors.push(e.message))
     p.setDefaultTimeout(15000)
@@ -61,25 +61,19 @@ try {
       console.log(width, mode, 'static with notice')
       continue
     }
-    if (deferred) {
-      await p.waitForSelector('.motor[aria-pressed=true]', { timeout: 4000 })
-      assert.equal(await p.locator('canvas').count(), 0)
-      assert.equal(await p.locator('.still').evaluate((el) => el.getAnimations().length), 0)
-    } else await canvas.waitFor()
-    const paused = deferred || mode === 'reduced'
+    await canvas.waitFor()
+    const paused = mode === 'reduced'
     assert.equal(await button.getAttribute('aria-pressed'), String(paused))
-    await tap()
-    await canvas.waitFor({ timeout: 12000 })
-    assert.equal(await button.getAttribute('aria-pressed'), String(!paused))
     assert.equal(await p.locator('.stage .still').count(), 0)
     assert(Number(await canvas.getAttribute('data-triangles')) > 20000)
-    if (deferred || mode === 'worker-error') {
-      if (!paused) await tap()
+    if (limited || mode === 'worker-error') {
+      // Verify reel motion before any tap or other user interaction.
       const main = mode === 'worker' || mode === 'worker-error'
       const renderer = main ? p : p.workers()[0]
       await renderer.evaluate(() => {
         self.samples = []
-        self.inspectFrame = ({ body, gl }) => {
+        self.inspectFrame = ({ body, gl, chapter }) => {
+          if (chapter !== 0) return
           const primary = body.children[0]
           self.samples.push({
             reel: primary.getObjectByName('Left').rotation.z,
@@ -113,14 +107,12 @@ try {
       await tap()
       await p.waitForTimeout(350)
       assert.notEqual(await renderer.evaluate(() => self.samples.at(-1).reel), stopped)
-      if (!paused) await tap()
       await p.evaluate(() => scrollTo(0, 0))
     }
+    await tap()
+    await canvas.waitFor({ timeout: 12000 })
+    assert.equal(await button.getAttribute('aria-pressed'), String(!paused))
     await p.reload()
-    if (deferred) {
-      await p.waitForSelector('.motor[aria-pressed=true]')
-      await tap()
-    }
     await canvas.waitFor()
     if (mode !== 'reduced') assert.equal(await button.getAttribute('aria-pressed'), String(!paused))
     if (width < 761) {

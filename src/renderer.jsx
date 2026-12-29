@@ -312,7 +312,7 @@ async function resources(small) {
 // intermediate rotations, the detached fasteners and the second cassette.
 const transform = new T.Matrix4()
 const corner = new T.Vector3()
-function frameCamera(camera, body, aspect, field) {
+function frameCamera(camera, body, aspect, field, slotAspect = aspect) {
   camera.updateMatrixWorld()
   body.updateMatrixWorld()
   let slope = 0
@@ -324,11 +324,11 @@ function frameCamera(camera, body, aspect, field) {
     transform.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
     for (let k = 0; k < 8; k++) {
       corner.set(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z).applyMatrix4(transform)
-      slope = Math.max(slope, Math.abs(corner.x) / (-corner.z * aspect), Math.abs(corner.y) / -corner.z)
+      slope = Math.max(slope, Math.abs(corner.x) / (-corner.z * slotAspect), Math.abs(corner.y) / -corner.z)
     }
   })
   camera.aspect = aspect
-  camera.fov = (360 / PI) * Math.atan(Math.max(slope / 0.945, field / (2 * aspect * camera.position.z)))
+  camera.fov = (360 / PI) * Math.atan(Math.max(slope / 0.945, field / (2 * slotAspect * camera.position.z)))
   camera.updateProjectionMatrix()
 }
 function Rig({ control, asset, ready, hand }) {
@@ -358,7 +358,7 @@ function Rig({ control, asset, ready, hand }) {
     const opening =
       chapter === 0
         ? smoothstep(progress, M.explosionStart / M.scrollGain, openedAt) *
-          (1 - M.reclose * smoothstep(progress, openedAt, M.exitProgress)) *
+          (mobile ? 1 : 1 - M.reclose * smoothstep(progress, openedAt, M.exitProgress)) *
           range
         : 0
     if (!s.started || !chapter || !s.chapter || (mobile && chapter !== s.chapter)) {
@@ -377,7 +377,7 @@ function Rig({ control, asset, ready, hand }) {
     const path = spring(s, 'path', targetPath, dt, M.progressSpeed)
     const explode = spring(s, 'explode', opening, dt, M.explosionSpeed)
     const scene = mobile || chapter === 0 ? chapter : clamp(Math.round(path), 1, 4)
-    const half = mobile ? 1 - M.mobileSwitch : 0.5
+    const half = mobile ? 0.5 - (M.phoneSweepStart + M.phoneSweepEnd) / 2 : 0.5
     const u = clamp(path - scene + half, 0, 1)
     const phase = (u - 0.5) * range
     const distance = Math.abs(path - scene)
@@ -388,15 +388,13 @@ function Rig({ control, asset, ready, hand }) {
       l = scene === 2 ? spread : 0,
       c = scene === 3 ? spread : 0
     const [basePitch, baseYaw, baseRoll, baseField] = M.poses[scene]
-    // Alternate direction at each handoff so both sides share the same endpoint.
-    // The first phone slot enters later because it follows the sticky intro.
-    const sweep = (p) => {
-      const phase =
-        mobile && p < 1 + M.mobileSwitch
-          ? 0.5 + Math.max(-1, (p - 1 - M.mobileSwitch) / M.mobileEntrySpan)
-          : p - 1 + half - 0.5
-      return Math.sin(PI * phase)
-    }
+    const sweep = (p) =>
+      mobile
+        ? Math.sin(
+            PI *
+              clamp((p - scene - M.phoneSweepStart) / (M.phoneSweepEnd - M.phoneSweepStart) - 0.5, -0.5, 0.5),
+          )
+        : Math.sin(PI * (p - 1))
     const wave = sweep(targetPath)
     const drift =
       sweep(path) *
@@ -405,11 +403,14 @@ function Rig({ control, asset, ready, hand }) {
       M.drift *
       Math.min(M.driftLimit, (control.viewportHeight * M.aspect) / Math.max(1, control.slotWidth))
     const yaw = chapter
-      ? M.yawRange * 0.5 * wave * range
-      : baseYaw + M.heroTurn * clamp(progress, 0, M.exitProgress) * range
+      ? (mobile ? M.phoneYaw : M.yawRange) * 0.5 * wave * range
+      : baseYaw + (mobile ? M.phoneTurn : M.heroTurn) * clamp(progress, 0, M.exitProgress) * range
     const pitch = chapter ? M.poses[chapter][0] + M.tilt * aim * range : basePitch
-    const roll = chapter ? M.poses[chapter][2] + M.bank * aim * range : baseRoll
-    const field = lerp(M.poses[0][3], baseField, spread) + M.travelField * Math.abs(travel) * spread
+    const bank = mobile ? (chapter === 4 ? M.phoneProfileBank : M.phoneBank) : M.bank
+    const roll = chapter ? M.poses[chapter][2] + bank * aim * range : baseRoll * (mobile ? 1 - explode : 1)
+    const field = mobile
+      ? M.phoneField[scene]
+      : lerp(M.poses[0][3], baseField, spread) + M.travelField * Math.abs(travel) * spread
     if (!hand.drag) {
       hand.yaw += hand.vx * d
       hand.pitch = clamp(hand.pitch + hand.vy * d, -M.pitchLimit, M.pitchLimit)
@@ -424,7 +425,7 @@ function Rig({ control, asset, ready, hand }) {
     const cap = (v) => clamp(v, -M.scrollLimit, M.scrollLimit)
     const pointer = paused ? 0 : (M.pointerLimit * (1 - explode)) / Math.max(1, Math.hypot(mx, my))
     const target = [
-      cap(pitch - M.explosionPitch * explode) + my * pointer + hand.pitch,
+      cap(pitch - (mobile ? M.phoneOpenPitch : M.explosionPitch) * explode) + my * pointer + hand.pitch,
       cap(yaw) + mx * pointer + hand.yaw + (paused ? 0 : Math.sin(time * M.swayRate) * M.sway),
       cap(roll) + (paused ? 0 : Math.cos(time * M.rollRate) * M.roll),
     ]
@@ -433,10 +434,10 @@ function Rig({ control, asset, ready, hand }) {
     body.rotation.set(...rotation)
     body.position.y =
       (paused ? 0 : Math.sin(time * M.floatRate) * M.float) +
-      explode * 4 +
-      (chapter ? (drift * field) / M.aspect : 0)
+      explode * (mobile ? 0 : 4) +
+      (chapter && !mobile ? (drift * field) / M.aspect : 0)
     const camera = cam.current
-    camera.position.set(0, 6 + 9 * q, 340)
+    camera.position.set(0, 6 + 9 * q, mobile ? M.phoneCamera : 340)
     camera.lookAt(0, 0, 0)
 
     // Fold each mechanism into the primary shell in the inter-section gap.
@@ -449,14 +450,18 @@ function Rig({ control, asset, ready, hand }) {
     const cover = smoothstep(explode, M.coverStart, 1)
     const backing = smoothstep(explode, M.backStart, 1)
     A.shell.position.set(
-      -9 * cover,
-      54 * cover + 65 * l + lift + 4 * c,
-      30 * cover + 21 * l + 13 * c + M.shellDepth * travel * (l + c),
+      (mobile ? 0 : -9) * cover,
+      (mobile ? M.phoneLift : 54) * cover + 65 * l + lift + 4 * c,
+      (mobile ? M.phoneDepth : 30) * cover + 21 * l + 13 * c + M.shellDepth * travel * (l + c),
     )
-    A.shell.rotation.x = -0.46 * cover - 0.23 * l - 0.12 * c
+    A.shell.rotation.x = -(mobile ? M.phonePitch : 0.46) * cover - 0.23 * l - 0.12 * c
     A.unseat(smoothstep(explode, 0, M.screwEnd))
-    A.rear.position.set(10 * backing, -58 * backing, -26 * backing)
-    A.rear.rotation.set(-0.31 * backing, PI, 0)
+    A.rear.position.set(
+      (mobile ? 0 : 10) * backing,
+      -(mobile ? M.phoneLift : 58) * backing,
+      -(mobile ? M.phoneDepth : 26) * backing,
+    )
+    A.rear.rotation.set(-(mobile ? M.phonePitch : 0.31) * backing, PI, 0)
     // Follow project focus or scrub the label index with the opening on touch.
     const cued = control.cue >= 0 && !chapter
     const track = cued ? control.cue : smoothstep(explode, 0, 1) * 2
@@ -503,8 +508,18 @@ function Rig({ control, asset, ready, hand }) {
       split,
       reach: lerp(0.5, smoothstep(path - scene, M.cableFrom, M.cableTo), range),
     })
-    camera.zoom = clamp(control.slotWidth / size.width, 1 / size.width, 1)
-    frameCamera(camera, body, size.width / size.height, field + 124 * explode)
+    if (mobile) {
+      // Frame the entire range of the mechanism once, even when only a
+      // sliver of the chapter is on screen. Allow extra room for manual drag.
+      const h = Math.max(1, control.slotHeight || size.height)
+      const aspect = control.slotWidth / h
+      const fixed = Math.max(field, M.phoneHeight[scene] * aspect)
+      camera.zoom = clamp(h / size.height, 1 / size.height, 1)
+      frameCamera(camera, body, size.width / size.height, fixed, aspect)
+    } else {
+      camera.zoom = clamp(control.slotWidth / size.width, 1 / size.width, 1)
+      frameCamera(camera, body, size.width / size.height, field + 124 * explode)
+    }
     // Only the Playwright worker probe supplies this hook.
     self.inspectFrame?.({ body, camera, gl, chapter, label: asset.label })
     if (!s.started) {
@@ -516,7 +531,7 @@ function Rig({ control, asset, ready, hand }) {
   })
   return (
     <>
-      <PerspectiveCamera ref={cam} makeDefault position={[0, 0, 340]} near={5} far={750} />
+      <PerspectiveCamera ref={cam} makeDefault position={[0, 0, 340]} near={5} far={1500} />
       <primitive object={env} attach="environment" />
       <hemisphereLight args={['#fffcf4', '#b7bbce', 0.43]} />
       <directionalLight position={[-4, 6, 5]} intensity={1.47} />
@@ -570,7 +585,7 @@ export function createCassette(report) {
       store?.getState().setSize(viewport.width, viewport.height, 0, 0)
     }
     if (!data.canvas) {
-      store?.getState().invalidate()
+      if (!current.hidden) store?.getState().invalidate()
       return
     }
     try {
