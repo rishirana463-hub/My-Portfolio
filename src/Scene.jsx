@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react'
+import React, { useRef, useEffect, useState } from 'react'
 import { tuning as T } from './motion'
 import { subscribe } from './controls'
 function gestures(canvas, notify) {
@@ -53,27 +53,35 @@ function gestures(canvas, notify) {
 
 export default function Scene({ control, small, ready, fail }) {
   const holder = useRef(null)
+  const [local, setLocal] = useState(
+    () =>
+      !window.Worker || !window.OffscreenCanvas || !HTMLCanvasElement.prototype.transferControlToOffscreen,
+  )
   useEffect(() => {
-    if (!HTMLCanvasElement.prototype.transferControlToOffscreen) {
-      fail()
-      return
-    }
     const canvas = document.createElement('canvas')
-    const host = holder.current
-    host.appendChild(canvas)
-    const worker = new Worker(new URL('./renderer.jsx', import.meta.url), { type: 'module' })
-    let closed = false,
+    holder.current.appendChild(canvas)
+    let worker,
+      rig,
+      closed = false,
       last = '',
-      timeout = setTimeout(fail, 18000)
+      timeout
     const ratio = () => Math.min(devicePixelRatio, small ? T.mobileDpr : T.dpr)
     const size = () => ({ width: canvas.clientWidth, height: canvas.clientHeight, top: 0, left: 0 })
-    const handle = gestures(canvas, (gesture) => worker.postMessage({ gesture }))
-    const offscreen = canvas.transferControlToOffscreen()
-    worker.onmessage = ({ data }) => {
+    const post = (data) => {
+      if (worker) worker.postMessage(data)
+      else rig?.receive(data)
+    }
+    const retry = () => {
+      if (closed) return
+      clearTimeout(timeout)
+      if (local) fail()
+      else setLocal(true)
+    }
+    const report = (data) => {
       if (closed) return
       if (data.error) {
-        console.warn(data.error)
-        fail()
+        retry()
+        return
       }
       if (data.renderer) {
         clearTimeout(timeout)
@@ -83,18 +91,35 @@ export default function Scene({ control, small, ready, fail }) {
         ready()
       }
     }
-    worker.onerror = (e) => {
-      if (!closed) {
-        console.warn(e.message)
-        fail()
+    async function start() {
+      try {
+        const init = () => ({ small, control, size: size(), ratio: ratio() })
+        if (local) {
+          // Some phones have WebGL 2 on the page but no offscreen WebGL.
+          const { createCassette } = await import('./renderer.jsx')
+          if (closed) return
+          rig = createCassette(report)
+          rig.receive({ ...init(), canvas })
+        } else {
+          worker = new Worker(new URL('./renderer.worker.js', import.meta.url), { type: 'module' })
+          worker.onmessage = ({ data }) => report(data)
+          worker.onerror = (event) => {
+            event.preventDefault()
+            retry()
+          }
+          const offscreen = canvas.transferControlToOffscreen()
+          worker.postMessage({ ...init(), canvas: offscreen }, [offscreen])
+        }
+      } catch {
+        retry()
       }
     }
-    worker.postMessage({ canvas: offscreen, small, control, size: size(), ratio: ratio() }, [offscreen])
+    const handle = gestures(canvas, (gesture) => post({ gesture }))
     let priorRatio = ratio()
     const resize = () => {
       priorRatio = ratio()
       canvas.dataset.dpr = priorRatio
-      worker.postMessage({ size: size(), ratio: priorRatio })
+      post({ size: size(), ratio: priorRatio })
     }
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
@@ -118,12 +143,15 @@ export default function Scene({ control, small, ready, fail }) {
         ...control.steps,
       ].join(',')
       if (key !== last) {
-        worker.postMessage({ control })
+        post({ control })
         last = key
       }
     }
     const unsubscribe = subscribe(send)
-    send()
+    // A preloaded mobile neighbor can stay hidden indefinitely. Its first
+    // frame is intentionally deferred until the chapter enters the viewport.
+    if (!control.hidden) timeout = setTimeout(retry, 18000)
+    start()
     return () => {
       closed = true
       clearTimeout(timeout)
@@ -131,9 +159,10 @@ export default function Scene({ control, small, ready, fail }) {
       removeEventListener('resize', display)
       observer.disconnect()
       handle.stop()
-      worker.terminate()
+      worker?.terminate()
+      rig?.dispose()
       canvas.remove()
     }
-  }, [control, small])
+  }, [control, small, local])
   return <div style={{ width: '100%', height: '100%' }} ref={holder} />
 }

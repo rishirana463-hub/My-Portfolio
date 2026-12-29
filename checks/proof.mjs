@@ -80,7 +80,7 @@ try {
         scrollTasks: window.long.filter((t) => t.start >= start && t.start < end),
         resources: performance
           .getEntriesByType('resource')
-          .filter((r) => /Scene-|renderer-|poster-0/.test(r.name))
+          .filter((r) => /Scene-|renderer(?:\.worker)?-|poster-0/.test(r.name))
           .map((r) => [r.name.split('/').pop(), r.decodedBodySize]),
       }
     })
@@ -91,7 +91,7 @@ try {
         workerFPS: +(((t.length - 1) * 1000) / (t.at(-1) - t[0])).toFixed(1),
         resources: performance
           .getEntriesByType('resource')
-          .filter((r) => /renderer-|\.bin|wear\.webp|brushed\.webp/.test(r.name))
+          .filter((r) => /renderer(?:\.worker)?-|\.bin|wear\.webp|brushed\.webp/.test(r.name))
           .map((r) => [r.name.split('/').pop(), r.decodedBodySize]),
       }
     })

@@ -3,6 +3,13 @@ import { tuning as motion } from './motion'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const v = (...xyz) => new T.Vector3(...xyz)
+export function textureCanvas(width, height) {
+  if (typeof document === 'undefined') return new OffscreenCanvas(width, height)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas
+}
 export function createPaths() {
   const body = new T.Group()
   const matte = (color, metalness = 0.06) => new T.MeshStandardMaterial({ color, metalness, roughness: 0.39 })
@@ -27,7 +34,7 @@ export function createPaths() {
     return o
   }
   function mark(root, text, x, y, z, w, h, dark = false) {
-    const canvas = new OffscreenCanvas(2048, Math.round((2048 * h) / w))
+    const canvas = textureCanvas(2048, Math.round((2048 * h) / w))
     const ctx = canvas.getContext('2d')
     ctx.fillStyle = dark ? '#fff6e1' : '#181815'
     ctx.textAlign = 'center'

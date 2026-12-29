@@ -4,7 +4,7 @@ import { PerspectiveCamera } from '@react-three/drei/core/PerspectiveCamera.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import * as T from 'three'
-import { createPaths } from './mechanisms'
+import { createPaths, textureCanvas } from './mechanisms'
 import { tuning as M, spring } from './motion'
 
 const { lerp, damp, clamp, smoothstep } = T.MathUtils
@@ -43,7 +43,7 @@ function studio() {
   return texture
 }
 function spoolMap() {
-  const c = new OffscreenCanvas(512, 512)
+  const c = textureCanvas(512, 512)
   const ctx = c.getContext('2d')
   ctx.fillStyle = '#311c16'
   ctx.fillRect(0, 0, 512, 512)
@@ -193,8 +193,12 @@ function deck(body) {
   return { body, shell, rear, unseat, cue, wind }
 }
 async function resources(small) {
-  const response = await fetch(small ? '/compact.bin' : '/studio.bin')
-  const buffer = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  const compressed = typeof DecompressionStream !== 'undefined'
+  const response = await fetch((small ? '/compact' : '/studio') + (compressed ? '.bin' : '.glb'))
+  if (!response.ok) throw Error('Cassette request failed: ' + response.status)
+  const buffer = compressed
+    ? await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    : await response.arrayBuffer()
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const { scene } = await loader.parseAsync(buffer, '/')
   const model = get(scene, 'Cassette')
@@ -225,7 +229,7 @@ async function resources(small) {
     primary = deck(model)
   // Change only the printed header, keeping the die cut and the registration stripes.
   function overprint(title, side) {
-    const surface = new OffscreenCanvas(2048, 910),
+    const surface = textureCanvas(2048, 910),
       ctx = surface.getContext('2d')
     ctx.scale(2, 2)
     ctx.drawImage(print.map.image, 0, 0, 1024, 455)
@@ -289,7 +293,7 @@ async function resources(small) {
   }
   function dispose() {
     closed = true
-    const unique = new Set([env])
+    const unique = new Set([env, ...prints, ...prints.map((m) => m.map)])
     body.traverse((o) => {
       if (o.isMesh) {
         unique.add(o.geometry)
@@ -327,7 +331,7 @@ function frameCamera(camera, body, aspect, field) {
   camera.fov = (360 / PI) * Math.atan(Math.max(slope / 0.945, field / (2 * aspect * camera.position.z)))
   camera.updateProjectionMatrix()
 }
-function Rig({ control, asset, ready }) {
+function Rig({ control, asset, ready, hand }) {
   const cam = useRef()
   const anim = useRef({ angle: 0, time: 0, transfer: 0, local: 0, hover: 0, explode: 0, track: 0 })
   const { body, primary: A, second: B, env, paths } = asset
@@ -343,8 +347,7 @@ function Rig({ control, asset, ready }) {
     }
     if (control.hidden) return
     const { chapter, paused, reduced, progress, steps, mx, my, mobile } = control
-    const s = anim.current,
-      hand = handState
+    const s = anim.current
     const dt = Math.min(M.maxFrame, delta)
     const d = paused ? 0 : dt
     s.time += d
@@ -523,58 +526,88 @@ function Rig({ control, asset, ready }) {
   )
 }
 
-const handState = { yaw: 0, pitch: 0, drag: false, hover: false, vx: 0, vy: 0 }
-const current = {}
-let viewport, store
 extend({
   PerspectiveCamera: T.PerspectiveCamera,
   Group: T.Group,
   HemisphereLight: T.HemisphereLight,
   DirectionalLight: T.DirectionalLight,
 })
-self.onmessage = async ({ data }) => {
-  if (data.control) Object.assign(current, data.control)
-  if (data.gesture) {
-    const { dx = 0, dy = 0, ...rest } = data.gesture
-    Object.assign(handState, rest)
-    handState.yaw += dx
-    handState.pitch = clamp(handState.pitch + dy, -M.pitchLimit, M.pitchLimit)
+// Each canvas gets its own camera, controls and gestures, including the
+// adjacent chapter on mobile. Both render paths use this exact same rig.
+export function createCassette(report) {
+  const hand = { yaw: 0, pitch: 0, drag: false, hover: false, vx: 0, vy: 0 }
+  const current = {}
+  let viewport,
+    store,
+    root,
+    asset,
+    gl,
+    ratio,
+    closed = false
+  const lost = () => {
+    if (!closed) report({ error: 'WebGL context lost' })
   }
-  if (data.size) {
-    viewport = data.size
-    if (store && store.getState().viewport.dpr !== data.ratio) store.getState().setDpr(data.ratio)
-    store?.getState().setSize(viewport.width, viewport.height, 0, 0)
+  function dispose() {
+    closed = true
+    gl?.domElement.removeEventListener('webglcontextlost', lost)
+    root?.unmount()
+    asset?.dispose()
+    gl?.dispose()
   }
-  if (!data.canvas) {
-    store?.getState().invalidate()
-    return
-  }
-  try {
-    const { canvas, small, ratio } = data
-    const asset = await resources(small)
-    const root = createRoot(canvas)
-    const gl = new T.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: true,
-      powerPreference: small ? 'default' : 'high-performance',
-    })
-    gl.setClearColor(0x000000, 0)
-    gl.toneMapping = T.ACESFilmicToneMapping
-    gl.toneMappingExposure = 0.81
-    gl.outputColorSpace = T.SRGBColorSpace
-    canvas.addEventListener('webglcontextlost', () => postMessage({ error: 'WebGL context lost' }))
-    await root.configure({ gl, dpr: ratio, size: viewport, frameloop: 'demand' })
-    const context = gl.getContext(),
-      info = context.getExtension('WEBGL_debug_renderer_info')
-    const ready = () =>
-      postMessage({
-        renderer: context.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : context.RENDERER),
-        dpr: ratio,
-        triangles: gl.info.render.triangles,
+  async function receive(data) {
+    if (closed) return
+    if (data.control) Object.assign(current, data.control)
+    if (data.gesture) {
+      const { dx = 0, dy = 0, ...rest } = data.gesture
+      Object.assign(hand, rest)
+      hand.yaw += dx
+      hand.pitch = clamp(hand.pitch + dy, -M.pitchLimit, M.pitchLimit)
+    }
+    if (data.size) {
+      viewport = data.size
+      ratio = data.ratio
+      if (store && store.getState().viewport.dpr !== ratio) store.getState().setDpr(ratio)
+      store?.getState().setSize(viewport.width, viewport.height, 0, 0)
+    }
+    if (!data.canvas) {
+      store?.getState().invalidate()
+      return
+    }
+    try {
+      const { canvas, small } = data
+      asset = await resources(small)
+      if (closed) {
+        asset.dispose()
+        return
+      }
+      gl = new T.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: true,
+        powerPreference: small ? 'default' : 'high-performance',
       })
-    store = root.render(<Rig asset={asset} control={current} ready={ready} />)
-  } catch (error) {
-    postMessage({ error: error.stack || error.message })
+      gl.setClearColor(0x000000, 0)
+      gl.toneMapping = T.ACESFilmicToneMapping
+      gl.toneMappingExposure = 0.81
+      gl.outputColorSpace = T.SRGBColorSpace
+      canvas.addEventListener('webglcontextlost', lost)
+      root = createRoot(canvas)
+      await root.configure({ gl, dpr: ratio, size: viewport, frameloop: 'demand' })
+      if (closed) return
+      const context = gl.getContext(),
+        info = context.getExtension('WEBGL_debug_renderer_info')
+      const ready = () => {
+        if (!closed)
+          report({
+            renderer: context.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : context.RENDERER),
+            dpr: ratio,
+            triangles: gl.info.render.triangles,
+          })
+      }
+      store = root.render(<Rig asset={asset} control={current} hand={hand} ready={ready} />)
+    } catch (error) {
+      if (!closed) report({ error: error.stack || error.message })
+    }
   }
+  return { receive, dispose }
 }

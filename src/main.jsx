@@ -76,52 +76,17 @@ class Safety extends Component {
     return this.state.broken ? null : this.props.children
   }
 }
-function Stage({ manual, setPage, setFallback }) {
+function Stage({ manual, setPage, enabled, onFailure }) {
   const stage = useRef(),
     second = useRef(),
     [warm, preload] = useState(false),
-    [capable, enable] = useState(false),
     [live, setLive] = useState(false),
     [poster, selectPoster] = useState(0)
   const [small, compact] = useState(mobile.matches)
   function fail() {
-    setFallback(true)
-    enable(false)
     setLive(false)
+    onFailure()
   }
-  useEffect(() => {
-    let mounted = true,
-      frame,
-      frame2
-    const check = async () => {
-      if (
-        navigator.connection?.saveData ||
-        navigator.deviceMemory <= 2 ||
-        navigator.hardwareConcurrency <= 2 ||
-        !window.WebGL2RenderingContext ||
-        !window.DecompressionStream
-      ) {
-        fail()
-        return
-      }
-      const battery = await navigator.getBattery?.().catch(() => null)
-      if (!mounted) return
-      if (battery && !battery.charging && battery.level <= 0.2) {
-        fail()
-        return
-      }
-      // R3F reports context creation failures to Safety. Don't start a second WebGL context to probe support.
-      enable(true)
-    }
-    frame = requestAnimationFrame(() => {
-      frame2 = requestAnimationFrame(check)
-    })
-    return () => {
-      mounted = false
-      cancelAnimationFrame(frame)
-      cancelAnimationFrame(frame2)
-    }
-  }, [])
   useLayoutEffect(() => {
     const pages = Array.from(document.querySelectorAll('.chapter'))
     const header = document.querySelector('header')
@@ -217,7 +182,7 @@ function Stage({ manual, setPage, setFallback }) {
       <div className={'stage ' + (live ? 'live' : 'poster')} aria-hidden="true" ref={stage}>
         <div className="shadow" />
         {!live && <img className="still" fetchPriority="high" src={'/poster-' + poster + '.webp'} alt="" />}
-        {capable && (
+        {enabled && (
           <Safety fail={fail}>
             <Suspense fallback={null}>
               <Scene
@@ -239,8 +204,8 @@ function Stage({ manual, setPage, setFallback }) {
           ref={second}
         >
           <div className="shadow" />
-          {warm && capable && (
-            <Safety fail={fail}>
+          {warm && enabled && (
+            <Safety fail={() => {}}>
               <Suspense fallback={null}>
                 <Scene control={neighbor} small fail={() => {}} ready={() => {}} />
               </Suspense>
@@ -795,33 +760,89 @@ function motionPreference() {
   } catch {}
   return null
 }
-function App() {
-  useSectionMotion()
-  const [choice, pause] = useState(motionPreference),
-    [page, setPage] = useState(0),
-    [fallback, setFallback] = useState(false)
-  const manual = choice ?? fallback
-  function toggle() {
-    try {
-      localStorage.setItem('rr-paused', String(!manual))
-    } catch {}
-    pause(!manual)
-  }
+// Device hints control automatic loading only. A tap on Play always requests
+// the actual scene, even on a metered connection or a nearly empty battery.
+function usePlayback() {
+  const [choice, pause] = useState(motionPreference)
+  const [mode, setMode] = useState('checking')
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    if (mode !== 'checking') return
+    let closed = false,
+      secondFrame
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(async () => {
+        if (!window.WebGL2RenderingContext) {
+          setMode('unsupported')
+          return
+        }
+        if (
+          navigator.connection?.saveData ||
+          navigator.deviceMemory <= 2 ||
+          navigator.hardwareConcurrency <= 2
+        ) {
+          setMode('deferred')
+          return
+        }
+        const battery = await navigator.getBattery?.().catch(() => null)
+        if (!closed) setMode(battery && !battery.charging && battery.level <= 0.2 ? 'deferred' : 'active')
+      })
+    })
+    return () => {
+      closed = true
+      cancelAnimationFrame(firstFrame)
+      cancelAnimationFrame(secondFrame)
+    }
+  }, [mode])
   useEffect(() => {
     const preference = () => pause(motionPreference())
     reduce.addEventListener('change', preference)
     return () => reduce.removeEventListener('change', preference)
   }, [])
   useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => setNotice(''), 4500)
+    return () => clearTimeout(id)
+  }, [notice])
+  const manual = mode === 'active' || mode === 'checking' ? Boolean(choice) : true
+  function toggle() {
+    if (!window.WebGL2RenderingContext) {
+      setNotice('This browser needs WebGL 2 to play the cassette.')
+      return
+    }
+    setNotice('')
+    if (manual) setMode('active')
+    try {
+      localStorage.setItem('rr-paused', String(!manual))
+    } catch {}
+    pause(!manual)
+  }
+  function fail() {
+    setMode('failed')
+    setNotice('3D couldn’t load. Tap Play to try again.')
+  }
+  return { manual, toggle, enabled: mode === 'active', fail, notice }
+}
+
+function App() {
+  useSectionMotion()
+  const [page, setPage] = useState(0)
+  const { manual, toggle, enabled, fail, notice } = usePlayback()
+  useEffect(() => {
     if (location.hash) window.scrollTo(0, document.getElementById(location.hash.slice(1))?.offsetTop || 0)
   }, [])
   return (
-    <div onClick={jump} className={[manual && 'paused', fallback && 'fallback'].filter(Boolean).join(' ')}>
+    <div onClick={jump} className={manual ? 'paused' : ''}>
       <a href="#quickdrop" className="skip">
         Skip to work
       </a>
       <Header page={page} manual={manual} toggle={toggle} />
-      <Stage manual={manual} setPage={setPage} setFallback={setFallback} />
+      {notice && (
+        <div className="playback-notice" role="status">
+          {notice}
+        </div>
+      )}
+      <Stage manual={manual} setPage={setPage} enabled={enabled} onFailure={fail} />
       <Chapters />
       {page > 0 && (
         <aside aria-label="Chapters">

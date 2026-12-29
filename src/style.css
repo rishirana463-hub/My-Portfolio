@@ -1581,18 +1581,17 @@ dialog::backdrop {
   }
 }
 
-/* Poster mode starts still. Play opts into a small, compositor-only tilt. */
-@keyframes poster-motion {
-  from {
-    transform: translateY(1%) rotate(-1deg);
-  }
-  to {
-    transform: translateY(-1%) rotate(1deg);
-  }
-}
-.fallback .still {
-  animation: poster-motion 2.6s ease-in-out infinite alternate;
-}
-.fallback.paused .still {
-  animation-play-state: paused;
+.playback-notice {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90vw;
+  background: var(--ink);
+  color: var(--bg);
+  padding: 10px 14px;
+  border-radius: 5px;
+  z-index: 10;
+  pointer-events: none;
 }
