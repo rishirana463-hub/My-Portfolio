@@ -1,24 +1,40 @@
 {
-  "name": "rishi-portfolio",
-  "private": true,
+  "name": "portfolio4",
   "version": "1.0.0",
+  "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5184",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview --port 4184 --strictPort",
+    "test": "node checks/verify.mjs && node checks/theme.mjs && node checks/hero.mjs && node checks/scene.mjs",
+    "test:scrub": "node checks/scrub.mjs && node checks/burst.mjs",
+    "walkthrough": "node checks/walkthrough.mjs",
+    "proof": "node checks/proof.mjs",
+    "audit": "node checks/audit.mjs"
   },
   "dependencies": {
-    "framer-motion": "^11.3.19",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-icons": "^5.2.1"
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@react-three/drei": "10.7.9",
+    "@react-three/fiber": "9.8.2",
+    "framer-motion": "^12.43.0",
+    "lucide-react": "^1.89.0",
+    "meshoptimizer": "^1.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "0.188.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.1",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.4.40",
-    "tailwindcss": "^3.4.7",
-    "vite": "^5.3.5"
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "axe-core": "^4.10.0",
+    "chrome-launcher": "^1.2.0",
+    "lighthouse": "^13.0.0",
+    "playwright": "1.63.0",
+    "prettier": "^3.7.0",
+    "sharp": "^0.34.5",
+    "vite": "^6.4.6"
   }
 }
